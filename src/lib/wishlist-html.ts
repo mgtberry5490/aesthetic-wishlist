@@ -91,7 +91,9 @@ export function parseWishlistData(json: string): WishlistItem[] {
       typeof item.notes !== "string" ||
       !("status" in item) ||
       !statusOptions.some((status) => status === item.status) ||
-      ("priority" in item && !priorityOptions.some((option) => option.value === item.priority)) ||
+      ("priority" in item &&
+        item.priority !== null &&
+        !priorityOptions.some((option) => option.value === item.priority)) ||
       !("addedAt" in item) ||
       typeof item.addedAt !== "string" ||
       !Number.isFinite(new Date(item.addedAt).getTime())
@@ -108,7 +110,9 @@ export function parseWishlistData(json: string): WishlistItem[] {
       imageUrl: item.imageUrl,
       notes: item.notes,
       status: item.status as WishStatus,
-      ...("priority" in item ? { priority: item.priority as WishPriority } : {}),
+      ...("priority" in item && item.priority !== null
+        ? { priority: item.priority as WishPriority }
+        : {}),
       addedAt: item.addedAt,
     };
   });

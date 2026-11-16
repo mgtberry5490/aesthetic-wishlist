@@ -29,6 +29,7 @@ Lists can stay local in the browser or sync to an account through Supabase.
 - Sign in with an email and password to sync a wishlist across devices. The session is remembered on the current device until sign-out.
 - Open Settings from the gear button to change the theme or accent color, import
   an HTML backup, or sign out when signed in.
+- Set a sharing name in Settings; guests see it as the shared wishlist title.
 - By default, wishlist cards show 2 columns on smaller screens and 4 on larger
   screens. Choose 2, 4, 6, or 8 in Settings to keep that count on every screen.
 - Copy a live family link that reflects list changes and guest gift reservations.
@@ -119,7 +120,7 @@ Export/import checks can also be run with `npm test`.
 ## Account sync and live sharing
 
 1. Create a Supabase project and enable the Email provider for password sign-in.
-2. Run [`supabase/migrations/20261109000000_cloud_wishlists.sql`](./supabase/migrations/20261109000000_cloud_wishlists.sql) in the Supabase SQL Editor.
+2. Run [`supabase/migrations/20261109000000_cloud_wishlists.sql`](./supabase/migrations/20261109000000_cloud_wishlists.sql) and [`supabase/migrations/20261115000000_shared_wishlist_display_name.sql`](./supabase/migrations/20261115000000_shared_wishlist_display_name.sql) in the Supabase SQL Editor, in date order.
 3. Copy `.env.example` to `.env.local` and set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` from the project API settings.
 4. In Supabase Auth URL Configuration, set the site URL to your app URL and allow the local and deployed redirect URLs.
 5. In Authentication provider settings for Email, turn off **Confirm email** to create accounts without sending email. This allows unverified email addresses, so use a strong unique password.
@@ -130,6 +131,10 @@ Only the public anon key belongs in `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Never put a
 After signing in, use **Copy this device's list to my account** to copy existing local items into the account. This is an explicit action so one person's local data is not silently uploaded when another person signs in on the same browser.
 
 Share **Copy live family link** for an updating list. Visitors do not need an account. Reservations are stored separately from wishlist item status, do not include a buyer identity, and are not readable through the owner's account policies. The owner dashboard continues to show the original wishlist status. Anyone opening the public guest link can see which items have been marked bought; use the signed-in dashboard to view the list privately.
+
+Set **Name shown on your shared wishlist** in Settings to let guests recognize
+whose list they are viewing. Leave it blank to use the generic “Shared wishlist”
+title.
 
 ## Import an older HTML backup
 

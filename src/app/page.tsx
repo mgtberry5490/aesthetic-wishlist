@@ -284,7 +284,12 @@ export default function Home() {
   const [draftItems, setDraftItems] = useState<WishlistItem[] | null>(null);
   const [cloudItems, setCloudItems] = useState<WishlistItem[]>([]);
   const [liveShareItems, setLiveShareItems] = useState<
-    { token: string; items: WishlistItem[]; reservedIds: Set<string> } | null
+    {
+      token: string;
+      displayName: string | null;
+      items: WishlistItem[];
+      reservedIds: Set<string>;
+    } | null
   >(null);
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(!supabase);
@@ -482,7 +487,15 @@ export default function Home() {
           return;
         }
 
-        const sharedRows = data.items as Array<Record<string, unknown>>;
+        const sharedData = data as {
+          displayName?: unknown;
+          items: Array<Record<string, unknown>>;
+        };
+        const sharedRows = sharedData.items;
+        const displayName =
+          typeof sharedData.displayName === "string" && sharedData.displayName.trim()
+            ? sharedData.displayName.trim()
+            : null;
         const wishlistItems = sharedRows.map((row) => {
           const item = { ...row };
           delete item.reserved;
@@ -498,7 +511,12 @@ export default function Home() {
         const reservedIds = new Set(
           sharedRows.filter((item) => item.reserved === true).map((item) => String(item.id)),
         );
-        setLiveShareItems({ token: shareSnapshot, items: parsedItems, reservedIds });
+        setLiveShareItems({
+          token: shareSnapshot,
+          displayName,
+          items: parsedItems,
+          reservedIds,
+        });
         setLoadedShareToken(shareSnapshot);
         setItemActionMessage("");
       } catch (error: unknown) {
@@ -1403,14 +1421,33 @@ export default function Home() {
               <p className="theme-accent-text text-sm font-semibold uppercase tracking-[0.28em] text-[#4f7fb5]">
                 {isSharedView ? "Shared wish list" : "Your saved finds"}
               </p>
-              <h2 className="mt-2 text-3xl font-semibold">Wishlist board</h2>
+              <h2 className="mt-2 text-3xl font-semibold">
+                {isSharedView
+                  ? liveShareItems?.token === shareSnapshot && liveShareItems.displayName
+                    ? `${liveShareItems.displayName}'s wishlist`
+                    : "Shared wishlist"
+                  : "Wishlist board"}
+              </h2>
             </div>
             {isSharedView && (
               <Link
                 href="/"
+                onClick={(event) => {
+                  if (
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey
+                  ) {
+                    return;
+                  }
+                  event.preventDefault();
+                  window.location.assign("/");
+                }}
                 className="theme-control rounded-full border border-[#bdd3eb] bg-white/70 px-5 py-3 text-sm font-semibold text-[#344b63] transition hover:bg-white"
               >
-                Back to my app
+                Back to my list
               </Link>
             )}
           </div>

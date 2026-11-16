@@ -79,12 +79,13 @@ test("older exports without priority remain importable and display as Just brows
   const html = buildWishlistHtml([item]);
 
   assert.deepEqual(parseWishlistData(readExport(html)), [item]);
+  assert.deepEqual(parseWishlistData(dataFor([{ ...item, priority: null }])), [item]);
   assert.match(html, /1 of 3 stars: <\/span> Just browsing/);
   assert.equal(helpers.getPriorityOption(undefined).value, 1);
 });
 
 test("import rejects invalid star priorities", () => {
-  for (const priority of [0, 4, -1, 1.5, "3", null, {}, []]) {
+  for (const priority of [0, 4, -1, 1.5, "3", {}, []]) {
     assert.throws(
       () => parseWishlistData(dataFor([{ ...item, priority }])),
       /invalid wishlist item/,

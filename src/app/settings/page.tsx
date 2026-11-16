@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChangeEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ChangeEvent, FormEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   accentOptions,
   getAppearanceSnapshot,
@@ -98,8 +98,12 @@ export default function SettingsPage() {
   const [authReady, setAuthReady] = useState(!supabase);
   const [authError, setAuthError] = useState("");
   const [settingsMessage, setSettingsMessage] = useState("");
+  const [displayNameMessage, setDisplayNameMessage] = useState("");
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [wishlistId, setWishlistId] = useState<string | null>(null);
+  const [displayName, setDisplayName] = useState("");
+  const [displayNameInput, setDisplayNameInput] = useState("");
+  const [isSavingDisplayName, setIsSavingDisplayName] = useState(false);
   const [accountItems, setAccountItems] = useState<WishlistItem[]>([]);
   const [isImporting, setIsImporting] = useState(false);
   const [importMessage, setImportMessage] = useState("");
@@ -123,6 +127,8 @@ export default function SettingsPage() {
       setAuthReady(true);
       if (event === "SIGNED_OUT") {
         setWishlistId(null);
+        setDisplayName("");
+        setDisplayNameInput("");
         setAccountItems([]);
       }
     });
@@ -171,40 +177,42 @@ export default function SettingsPage() {
     const loadAccountList = async () => {
       const { data: existingWishlist, error: wishlistError } = await supabase
         .from("wishlists")
-        .select("id")
+        .select("id, display_name")
         .maybeSingle();
       if (wishlistError) throw new Error(`Could not load your wishlist: ${wishlistError.message}`);
 
-      let id = existingWishlist?.id;
-      if (!id) {
+      let wishlist = existingWishlist;
+      if (!wishlist) {
         const { data, error } = await supabase
           .from("wishlists")
           .insert({ owner_id: session.user.id })
-          .select("id")
+          .select("id, display_name")
           .single();
         if (error) {
           const { data: createdByAnotherRequest, error: retryError } = await supabase
             .from("wishlists")
-            .select("id")
+            .select("id, display_name")
             .maybeSingle();
           if (retryError || !createdByAnotherRequest) {
             throw new Error(`Could not create your wishlist: ${error.message}`);
           }
-          id = createdByAnotherRequest.id;
+          wishlist = createdByAnotherRequest;
         } else {
-          id = data.id;
+          wishlist = data;
         }
       }
 
       const { data: rows, error: itemsError } = await supabase
         .from("wishlist_items")
         .select("id, title, product_url, image_url, notes, status, priority, added_at")
-        .eq("wishlist_id", id)
+        .eq("wishlist_id", wishlist.id)
         .order("added_at", { ascending: false });
       if (itemsError) throw new Error(`Could not load your saved items: ${itemsError.message}`);
 
       if (active) {
-        setWishlistId(id);
+        setWishlistId(wishlist.id);
+        setDisplayName(wishlist.display_name ?? "");
+        setDisplayNameInput(wishlist.display_name ?? "");
         setAccountItems(wishlistItemsFromRows((rows ?? []) as WishlistRow[]));
       }
     };
@@ -358,6 +366,41 @@ export default function SettingsPage() {
           ? `Could not save your card layout: ${error.message}`
           : "Could not save your card layout.",
       );
+    }
+  };
+
+  const saveDisplayName = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!supabase || !session || !wishlistId) {
+      setSettingsMessage("Your account list is still loading. Please try again.");
+      return;
+    }
+
+    setIsSavingDisplayName(true);
+    setDisplayNameMessage("");
+    try {
+      const nextDisplayName = displayNameInput.trim();
+      const { error } = await supabase
+        .from("wishlists")
+        .update({ display_name: nextDisplayName })
+        .eq("id", wishlistId);
+      if (error) {
+        throw new Error(`Could not save your sharing name: ${error.message}`);
+      }
+
+      setDisplayName(nextDisplayName);
+      setDisplayNameInput(nextDisplayName);
+      setDisplayNameMessage(
+        nextDisplayName
+          ? "Your sharing name is saved."
+          : "Your sharing name was cleared.",
+      );
+    } catch (error) {
+      setDisplayNameMessage(
+        error instanceof Error ? error.message : "Could not save your sharing name.",
+      );
+    } finally {
+      setIsSavingDisplayName(false);
     }
   };
 
@@ -556,22 +599,51 @@ export default function SettingsPage() {
         </section>
 
         {session && (
-          <section className="theme-surface flex flex-wrap items-center justify-between gap-4 rounded-[2rem] border border-white/70 bg-[#f8fbff]/90 p-6 shadow-xl shadow-[#476587]/10 sm:p-8">
-            <div>
+          <section className="theme-surface rounded-[2rem] border border-white/70 bg-[#f8fbff]/90 p-6 shadow-xl shadow-[#476587]/10 sm:p-8">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
               <h2 className="text-xl font-semibold">Account</h2>
               <p className="mt-2 text-sm text-[#52677d]">
                 Signed in as {session.user.email}. Your wishlist syncs across
                 devices; gift reservations stay hidden from your owner view.
               </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                disabled={isSigningOut}
+                className="theme-control rounded-full border border-[#bdd3eb] bg-white px-5 py-3 text-sm font-semibold text-[#344b63] transition hover:bg-[#e8f2ff] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isSigningOut ? "Signing out..." : "Sign out"}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => void signOut()}
-              disabled={isSigningOut}
-              className="theme-control rounded-full border border-[#bdd3eb] bg-white px-5 py-3 text-sm font-semibold text-[#344b63] transition hover:bg-[#e8f2ff] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isSigningOut ? "Signing out..." : "Sign out"}
-            </button>
+            <form onSubmit={saveDisplayName} className="mt-6 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+              <label className="grid gap-2 text-sm font-semibold text-[#344b63]">
+                Name shown on your shared wishlist
+                <input
+                  type="text"
+                  value={displayNameInput}
+                  onChange={(event) => setDisplayNameInput(event.target.value)}
+                  maxLength={40}
+                  placeholder="Your name"
+                  disabled={!wishlistId || isSavingDisplayName}
+                  className="theme-field theme-accent-field rounded-2xl border border-[#c9dcef] bg-white px-4 py-3 font-normal outline-none transition focus:border-[#5b8cc5] focus:ring-4 focus:ring-[#bcdcff]/40 disabled:opacity-60"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={!wishlistId || isSavingDisplayName || displayNameInput.trim() === displayName}
+                className="theme-control rounded-full border border-[#bdd3eb] bg-white px-5 py-3 text-sm font-semibold text-[#344b63] transition hover:bg-[#e8f2ff] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isSavingDisplayName ? "Saving..." : "Save name"}
+              </button>
+            </form>
+            <p className="mt-2 text-xs leading-5 text-[#52677d]">
+              Guests will see “{displayName || "Your name"}&apos;s wishlist.” Leave this blank to show a generic shared wishlist.
+            </p>
+            <p role="status" className="mt-3 min-h-5 text-sm text-[#37618f]">
+              {displayNameMessage}
+            </p>
           </section>
         )}
       </div>
