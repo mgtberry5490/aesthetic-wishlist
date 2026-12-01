@@ -39,7 +39,9 @@ type WishlistRow = {
   image_url: string;
   notes: string;
   status: string;
-  priority: number | null;
+  is_clothing: boolean;
+  size: string;
+  color: string;
   added_at: string;
 };
 
@@ -54,7 +56,9 @@ function wishlistItemsFromRows(rows: WishlistRow[]) {
       imageUrl: row.image_url,
       notes: row.notes,
       status: row.status,
-      ...(row.priority === null ? {} : { priority: row.priority }),
+      ...(row.is_clothing ? { isClothing: true } : {}),
+      ...(row.size ? { size: row.size } : {}),
+      ...(row.color ? { color: row.color } : {}),
       addedAt: row.added_at,
     })),
   }));
@@ -69,7 +73,9 @@ function wishlistItemsForDatabase(items: WishlistItem[], wishlistId: string) {
     image_url: item.imageUrl,
     notes: item.notes,
     status: item.status,
-    priority: item.priority ?? null,
+    is_clothing: item.isClothing ?? false,
+    size: item.size ?? "",
+    color: item.color ?? "",
     added_at: item.addedAt,
   }));
 }
@@ -204,7 +210,7 @@ export default function SettingsPage() {
 
       const { data: rows, error: itemsError } = await supabase
         .from("wishlist_items")
-        .select("id, title, product_url, image_url, notes, status, priority, added_at")
+        .select("id, title, product_url, image_url, notes, status, is_clothing, size, color, added_at")
         .eq("wishlist_id", wishlist.id)
         .order("added_at", { ascending: false });
       if (itemsError) throw new Error(`Could not load your saved items: ${itemsError.message}`);

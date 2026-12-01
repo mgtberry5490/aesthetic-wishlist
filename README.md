@@ -10,12 +10,12 @@ Lists can stay local in the browser or sync to an account through Supabase.
   - product URL
   - auto-filled item name when available
   - optional image URL, auto-filled when available
+  - optional size and color tags
   - notes
-  - status
   - automatic date added
 - See wishlist cards in a saved 2, 4, 6, or 8-column grid on phones and larger
   screens. Compact tiles prioritize the photo or item name and link directly to
-  the product; use **Details** to expand notes, date, status, and priority.
+  the product; use **Details** to expand notes and date.
 - Change an item status:
   - `Thinking about it`
   - `Still want`
@@ -23,15 +23,15 @@ Lists can stay local in the browser or sync to an account through Supabase.
   - `No longer want`
 - Remove items from your personal list.
 - Edit saved item names, links, photos, notes, and statuses without changing their original date added.
-- Set a star priority: 1 star for `Just browsing`, 2 for `Would be nice`, or 3 for `Love this`.
-- See priorities on cards, the live preview, and family share links. Older items default to 1 star until you change them.
+- Mark an item as clothing to reveal optional size and color fields. Tags appear on cards only for clothing items and are included in live shares and HTML backups.
 - Use the three-dot menu on a card to copy its product link, edit it, change its status, or remove it.
 - Sign in with an email and password to sync a wishlist across devices. The session is remembered on the current device until sign-out.
 - Open Settings from the gear button to change the theme or accent color, import
   an HTML backup, or sign out when signed in.
 - Set a sharing name in Settings; guests see it as the shared wishlist title.
 - By default, wishlist cards show 2 columns on smaller screens and 4 on larger
-  screens. Choose 2, 4, 6, or 8 in Settings to keep that count on every screen.
+  screens. Use the quick card-size controls above the grid or choose 2, 4, 6, or
+  8 in Settings to keep that count on every screen.
 - Copy a live family link that reflects list changes and guest gift reservations.
 - Let guests mark an item as bought without signing in or identifying themselves. The signed-in owner dashboard does not show reservations.
 - Import a previously exported HTML file from Settings to add missing items
@@ -120,7 +120,7 @@ Export/import checks can also be run with `npm test`.
 ## Account sync and live sharing
 
 1. Create a Supabase project and enable the Email provider for password sign-in.
-2. Run [`supabase/migrations/20261109000000_cloud_wishlists.sql`](./supabase/migrations/20261109000000_cloud_wishlists.sql) and [`supabase/migrations/20261115000000_shared_wishlist_display_name.sql`](./supabase/migrations/20261115000000_shared_wishlist_display_name.sql) in the Supabase SQL Editor, in date order.
+2. Run the existing migrations in [`supabase/migrations/`](./supabase/migrations/) in date order, then run `20261202000000_clothing_tags_and_remove_priority.sql` and `20261203000000_reversible_shared_item_bought_status.sql` for clothing tags, removal of ranking, and undoable guest bought status.
 3. Copy `.env.example` to `.env.local` and set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` from the project API settings.
 4. In Supabase Auth URL Configuration, set the site URL to your app URL and allow the local and deployed redirect URLs.
 5. In Authentication provider settings for Email, turn off **Confirm email** to create accounts without sending email. This allows unverified email addresses, so use a strong unique password.
@@ -130,7 +130,7 @@ Only the public anon key belongs in `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Never put a
 
 After signing in, use **Copy this device's list to my account** to copy existing local items into the account. This is an explicit action so one person's local data is not silently uploaded when another person signs in on the same browser.
 
-Share **Copy live family link** for an updating list. Visitors do not need an account. Reservations are stored separately from wishlist item status, do not include a buyer identity, and are not readable through the owner's account policies. The owner dashboard continues to show the original wishlist status. Anyone opening the public guest link can see which items have been marked bought; use the signed-in dashboard to view the list privately.
+Share **Copy live family link** for an updating list. Visitors do not need an account. Reservations are stored separately from wishlist item status, do not include a buyer identity, and are not readable through the owner's account policies. Guests can toggle an item between bought and not bought if plans change. The owner dashboard continues to show the original wishlist status. Anyone opening the public guest link can see which items have been marked bought; use the signed-in dashboard to view the list privately.
 
 Set **Name shown on your shared wishlist** in Settings to let guests recognize
 whose list they are viewing. Leave it blank to use the generic “Shared wishlist”
@@ -139,7 +139,8 @@ title.
 ## Import an older HTML backup
 
 Use **Import HTML** to choose a wishlist file exported by an earlier version of
-the app. Missing items are added with their original notes, dates, and statuses.
+the app. Missing items are added with their original notes, dates, statuses, and
+any size or color tags.
 Items with IDs already on your list are skipped, preserving your local edits.
 Importing the same file again will not add duplicates. New lists should be shared
 with a live family link.
@@ -172,7 +173,7 @@ Also note:
 - External product images are rendered as CSS background images so the MVP does not need Next image remote host configuration yet.
 - Auto-preview will not work for every store. Some stores block server fetches or do not publish preview metadata, so the form still allows manual title and image edits.
 - If a Sephora, Nordstrom, or Nordstrom Rack product preview is unavailable, the app suggests an editable name from the product link. Photos are optional, so blocked previews never prevent saving an item.
-- Local-only share links encode the list in the URL and are snapshots. Account-backed live links use a random share token and read current items from Supabase.
+- Local-only share links encode the list in the URL and are read-only snapshots. Account-backed live links use a random share token and read current items from Supabase; guests can mark gifts bought on those live links.
 - Live links are public bearer links: anyone with the link can see the shared list and reservation flags. Do not put sensitive information in wishlist notes.
 
 ## Current data model
@@ -190,7 +191,9 @@ type WishlistItem = {
   imageUrl: string;
   notes: string;
   status: WishStatus;
-  priority?: 1 | 2 | 3;
+  isClothing?: boolean;
+  size?: string;
+  color?: string;
   addedAt: string;
 };
 ```
@@ -214,7 +217,9 @@ product_url
 image_url
 notes
 status
-priority
+is_clothing
+size
+color
 added_at
 ```
 

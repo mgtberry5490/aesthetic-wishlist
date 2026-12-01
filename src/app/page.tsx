@@ -10,12 +10,9 @@ import {
 } from "react";
 import Link from "next/link";
 import {
-  getPriorityOption,
   parseWishlistData,
-  priorityOptions,
   statusOptions,
   type WishlistItem,
-  type WishPriority,
   type WishStatus,
 } from "@/lib/wishlist-html";
 import {
@@ -28,7 +25,10 @@ import {
 import {
   getGridColumnsSnapshot,
   getServerGridColumnsSnapshot,
+  gridColumnOptions,
+  saveGridColumns,
   subscribeToGridColumns,
+  type GridColumns,
 } from "@/lib/display-preferences";
 import { getSupabaseClient } from "@/lib/supabase";
 import type { Session } from "@supabase/supabase-js";
@@ -84,8 +84,10 @@ const emptyForm = {
   productUrl: "",
   imageUrl: "",
   notes: "",
+  isClothing: false,
+  size: "",
+  color: "",
   status: "Thinking about it" as WishStatus,
-  priority: 1 as WishPriority,
 };
 
 const idlePreviewState: PreviewState = {
@@ -130,13 +132,17 @@ function decodeShareItems(value: string | null) {
     const json = decodeURIComponent(
       atob(paddedValue.replaceAll("-", "+").replaceAll("_", "/")),
     );
-    const parsedItems = JSON.parse(json) as WishlistItem[];
+    const parsedItems: unknown = JSON.parse(json);
 
     if (!Array.isArray(parsedItems)) {
       return null;
     }
 
-    return parsedItems;
+    return parseWishlistData(JSON.stringify({
+      format: "aesthetic-wishlist",
+      version: 1,
+      items: parsedItems,
+    }));
   } catch {
     return null;
   }
@@ -173,7 +179,15 @@ function parseStoredWishlistItems(value: string) {
   }
 
   try {
-    return JSON.parse(value) as WishlistItem[];
+    const items: unknown = JSON.parse(value);
+    if (!Array.isArray(items)) {
+      throw new Error("Saved wishlist items must be a list.");
+    }
+    return parseWishlistData(JSON.stringify({
+      format: "aesthetic-wishlist",
+      version: 1,
+      items,
+    }));
   } catch (error) {
     console.warn("Could not load saved wishlist items.", error);
     return starterItems;
@@ -187,7 +201,9 @@ function itemFromDatabase(row: {
   image_url: string;
   notes: string;
   status: WishStatus;
-  priority: WishPriority | null;
+  is_clothing: boolean;
+  size: string;
+  color: string;
   added_at: string;
 }): WishlistItem {
   return {
@@ -197,7 +213,9 @@ function itemFromDatabase(row: {
     imageUrl: row.image_url,
     notes: row.notes,
     status: row.status,
-    ...(row.priority === null ? {} : { priority: row.priority }),
+    ...(row.is_clothing ? { isClothing: true } : {}),
+    ...(row.size ? { size: row.size } : {}),
+    ...(row.color ? { color: row.color } : {}),
     addedAt: row.added_at,
   };
 }
@@ -211,42 +229,11 @@ function itemForDatabase(item: WishlistItem, wishlistId: string) {
     image_url: item.imageUrl,
     notes: item.notes,
     status: item.status,
-    priority: item.priority ?? null,
+    is_clothing: item.isClothing ?? false,
+    size: item.size ?? "",
+    color: item.color ?? "",
     added_at: item.addedAt,
   };
-}
-
-function PriorityStars({ priority }: { priority: WishPriority }) {
-  return (
-    <span aria-hidden="true" className="flex gap-1">
-      {priorityOptions.map(({ value }) => (
-        <svg
-          key={value}
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
-          fill={value <= priority ? "currentColor" : "none"}
-          stroke="currentColor"
-          strokeWidth="1.5"
-          className="text-[#b17a25]"
-        >
-          <path d="m12 3 2.8 5.7 6.3.9-4.55 4.43 1.07 6.27L12 17.34l-5.62 2.96 1.07-6.27L2.9 9.6l6.3-.9L12 3Z" />
-        </svg>
-      ))}
-    </span>
-  );
-}
-
-function PriorityBadge({ priority }: { priority?: WishPriority }) {
-  const option = getPriorityOption(priority);
-
-  return (
-    <p className="mt-4 inline-flex flex-wrap items-center gap-2 rounded-full bg-[#fff8e8] px-3 py-2 text-xs font-semibold text-[#825a20]">
-      <PriorityStars priority={option.value} />
-      <span className="sr-only">{option.value} of 3 stars: </span>
-      <span>{option.label}</span>
-    </p>
-  );
 }
 
 export default function Home() {
@@ -301,7 +288,7 @@ export default function Home() {
   const [authMode, setAuthMode] = useState<"sign_in" | "sign_up">("sign_in");
   const [accountMessage, setAccountMessage] = useState("");
   const [isSendingSignIn, setIsSendingSignIn] = useState(false);
-  const [isReserving, setIsReserving] = useState<string | null>(null);
+  const [isUpdatingBoughtStatus, setIsUpdatingBoughtStatus] = useState<string | null>(null);
   const [mobileTab, setMobileTab] = useState<"list" | "add">("list");
   const [form, setForm] = useState(emptyForm);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
@@ -428,7 +415,7 @@ export default function Home() {
 
       const { data: rows, error: itemsError } = await supabase
         .from("wishlist_items")
-        .select("id, title, product_url, image_url, notes, status, priority, added_at")
+        .select("id, title, product_url, image_url, notes, status, is_clothing, size, color, added_at")
         .eq("wishlist_id", wishlist.id)
         .order("added_at", { ascending: false });
 
@@ -592,6 +579,7 @@ export default function Home() {
 
   const editItem = (item: WishlistItem) => {
     setOpenItemMenuId(null);
+    setMobileTab("add");
     resetForm();
     setEditingItemId(item.id);
     setForm({
@@ -599,8 +587,10 @@ export default function Home() {
       productUrl: item.productUrl,
       imageUrl: item.imageUrl,
       notes: item.notes,
+      isClothing: item.isClothing ?? false,
+      size: item.size ?? "",
+      color: item.color ?? "",
       status: item.status,
-      priority: getPriorityOption(item.priority).value,
     });
     formRef.current?.querySelector<HTMLInputElement>('input[name="title"]')?.focus({
       preventScroll: true,
@@ -663,8 +653,10 @@ export default function Home() {
       productUrl: form.productUrl.trim(),
       imageUrl: form.imageUrl.trim(),
       notes: form.notes.trim(),
+      isClothing: form.isClothing,
+      size: form.isClothing ? form.size.trim() : "",
+      color: form.isClothing ? form.color.trim() : "",
       status: form.status,
-      priority: form.priority,
     };
 
     if (editingItemId !== null) {
@@ -680,7 +672,9 @@ export default function Home() {
         }
       } else {
         setDraftItems((currentItems) =>
-          (currentItems ?? items).map((item) => item.id === editingItemId ? nextItem : item),
+          (currentItems ?? items).map((item) =>
+            item.id === editingItemId ? nextItem : item,
+          ),
         );
       }
     } else {
@@ -792,7 +786,9 @@ export default function Home() {
       await saveCloudItem(nextItem);
     } else {
       setDraftItems((currentItems) =>
-        (currentItems ?? items).map((currentItem) => currentItem.id === id ? nextItem : currentItem),
+        (currentItems ?? items).map((currentItem) =>
+          currentItem.id === id ? nextItem : currentItem,
+        ),
       );
     }
 
@@ -870,30 +866,49 @@ export default function Home() {
     }
   };
 
-  const markAsBought = async (itemId: string) => {
+  const toggleBoughtStatus = async (itemId: string) => {
     if (!supabase || !shareSnapshot || isOwnerShare) {
       return;
     }
-    setIsReserving(itemId);
+    const isCurrentlyBought = liveShareItems?.reservedIds.has(itemId) ?? false;
+    const nextBoughtStatus = !isCurrentlyBought;
+    setIsUpdatingBoughtStatus(itemId);
     try {
-      const { data, error } = await supabase.rpc("reserve_wishlist_item", {
+      const { data, error } = await supabase.rpc("set_shared_item_bought", {
         p_share_token: shareSnapshot,
         p_item_id: itemId,
+        p_bought: nextBoughtStatus,
       });
       if (error) {
-        setItemActionMessage(`Could not mark this item as bought: ${error.message}`);
+        setItemActionMessage(`Could not update bought status: ${error.message}`);
         return;
       }
       if (data !== true) {
-        setItemActionMessage("Someone has already marked this item as bought.");
+        setItemActionMessage("Could not update this item's bought status. Refresh the list and try again.");
+        return;
       }
+
+      setLiveShareItems((current) => {
+        if (!current) {
+          return current;
+        }
+        const reservedIds = new Set(current.reservedIds);
+        if (nextBoughtStatus) {
+          reservedIds.add(itemId);
+        } else {
+          reservedIds.delete(itemId);
+        }
+        return { ...current, reservedIds };
+      });
 
       const { data: refreshed, error: refreshError } = await supabase.rpc(
         "get_shared_wishlist",
         { p_share_token: shareSnapshot },
       );
       if (refreshError) {
-        setItemActionMessage(`Could not refresh the shared list: ${refreshError.message}`);
+        setItemActionMessage(
+          `Bought status was updated, but the list could not be refreshed: ${refreshError.message}`,
+        );
         return;
       }
       if (
@@ -915,18 +930,25 @@ export default function Home() {
               }
             : current,
         );
+      } else {
+        setItemActionMessage(
+          "Bought status was updated, but the shared list returned an invalid response. Reload to confirm the status.",
+        );
+        return;
       }
-      if (data === true) {
-        setItemActionMessage("Marked as bought. Thank you for helping keep the gift a surprise!");
-      }
+      setItemActionMessage(
+        nextBoughtStatus
+          ? "Marked as bought. Thank you for helping keep the gift a surprise!"
+          : "Marked as not bought. This gift is available for someone else.",
+      );
     } catch (error) {
       setItemActionMessage(
         error instanceof Error
-          ? `Could not mark this item as bought: ${error.message}`
-          : "Could not mark this item as bought.",
+          ? `Could not update bought status: ${error.message}`
+          : "Could not update bought status.",
       );
     } finally {
-      setIsReserving(null);
+      setIsUpdatingBoughtStatus(null);
     }
   };
 
@@ -937,6 +959,19 @@ export default function Home() {
       window.setTimeout(() => setShareCopied(false), 1800);
     } catch {
       setAccountMessage("Could not copy the share link. Please try again.");
+    }
+  };
+
+  const updateGridColumns = (columns: GridColumns) => {
+    try {
+      saveGridColumns(columns);
+      setItemActionMessage("");
+    } catch (error) {
+      setItemActionMessage(
+        error instanceof Error
+          ? `Could not save your card layout: ${error.message}`
+          : "Could not save your card layout.",
+      );
     }
   };
 
@@ -1120,7 +1155,9 @@ export default function Home() {
             </p>
             <p className="mt-2 text-sm leading-6 text-[#52677d]">
               {isSharedView
-                ? "Browse the list and mark a gift bought to help avoid duplicates."
+                ? localShareItems
+                  ? "This snapshot is read-only. Ask for the live family link to mark gifts bought."
+                  : "Mark a gift bought to help avoid duplicate gifts."
                 : isCloudAccount
                   ? "Your live list stays current. Guests can mark gifts bought without revealing who did it."
                   : "Sign in to create a live list. Snapshot sharing is still available on this device."}
@@ -1238,6 +1275,49 @@ export default function Home() {
                     className="theme-field theme-accent-field rounded-2xl border border-[#c9dcef] bg-white px-4 py-3 outline-none transition focus:border-[#5b8cc5] focus:ring-4 focus:ring-[#bcdcff]/40"
                   />
                 </label>
+                <div className="grid gap-3">
+                  <label className="theme-surface flex cursor-pointer items-center gap-3 rounded-2xl border border-[#c9dcef] bg-white px-4 py-3 text-sm font-medium text-[#344b63]">
+                    <input
+                      type="checkbox"
+                      checked={form.isClothing}
+                      onChange={(event) =>
+                        setForm({
+                          ...form,
+                          isClothing: event.target.checked,
+                          ...(event.target.checked ? {} : { size: "", color: "" }),
+                        })
+                      }
+                      className="h-4 w-4 accent-[#5b8cc5]"
+                    />
+                    Clothing item
+                  </label>
+                  {form.isClothing && (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <label className="grid gap-2 text-sm font-medium text-[#344b63]">
+                        Size (optional)
+                        <input
+                          type="text"
+                          maxLength={80}
+                          value={form.size}
+                          onChange={(event) => setForm({ ...form, size: event.target.value })}
+                          placeholder="e.g. M, 8, 32W"
+                          className="theme-field theme-accent-field rounded-2xl border border-[#c9dcef] bg-white px-4 py-3 outline-none transition focus:border-[#5b8cc5] focus:ring-4 focus:ring-[#bcdcff]/40"
+                        />
+                      </label>
+                      <label className="grid gap-2 text-sm font-medium text-[#344b63]">
+                        Color (optional)
+                        <input
+                          type="text"
+                          maxLength={80}
+                          value={form.color}
+                          onChange={(event) => setForm({ ...form, color: event.target.value })}
+                          placeholder="e.g. Sage green"
+                          className="theme-field theme-accent-field rounded-2xl border border-[#c9dcef] bg-white px-4 py-3 outline-none transition focus:border-[#5b8cc5] focus:ring-4 focus:ring-[#bcdcff]/40"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
                 <p className="text-xs leading-5 text-[#52677d]">
                   Some stores do not allow automatic previews. You can still save
                   the product link and item name without a photo.
@@ -1252,44 +1332,6 @@ export default function Home() {
                     className="theme-field theme-accent-field resize-none rounded-2xl border border-[#c9dcef] bg-white px-4 py-3 outline-none transition focus:border-[#5b8cc5] focus:ring-4 focus:ring-[#bcdcff]/40"
                   />
                 </label>
-                <label className="grid gap-2 text-sm font-medium text-[#344b63]">
-                  Status
-                  <select
-                    value={form.status}
-                    onChange={(event) =>
-                      setForm({ ...form, status: event.target.value as WishStatus })
-                    }
-                    className="theme-field theme-accent-field rounded-2xl border border-[#c9dcef] bg-white px-4 py-3 outline-none transition focus:border-[#5b8cc5] focus:ring-4 focus:ring-[#bcdcff]/40"
-                  >
-                    {statusOptions.map((status) => (
-                      <option key={status}>{status}</option>
-                    ))}
-                  </select>
-                </label>
-                <fieldset>
-                  <legend className="text-sm font-medium text-[#344b63]">
-                    How much do you love it?
-                  </legend>
-                  <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                    {priorityOptions.map((option) => (
-                      <label key={option.value} className="cursor-pointer">
-                        <input
-                          type="radio"
-                          name="priority"
-                          value={option.value}
-                          checked={form.priority === option.value}
-                          onChange={() => setForm({ ...form, priority: option.value })}
-                          aria-label={`${option.value} of 3 stars: ${option.label}`}
-                          className="peer sr-only"
-                        />
-                        <span className="theme-priority flex h-full flex-col items-center justify-center gap-2 rounded-2xl border border-[#c9dcef] bg-white px-3 py-3 text-center text-xs font-semibold text-[#52677d] transition hover:bg-[#fff8e8] peer-checked:border-[#b17a25] peer-checked:bg-[#fff8e8] peer-checked:text-[#825a20] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[#5b8cc5]">
-                          <PriorityStars priority={option.value} />
-                          {option.label}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
               </div>
               <button
                 type="submit"
@@ -1346,11 +1388,21 @@ export default function Home() {
                         From {form.productUrl ? getStoreName(form.productUrl) : "store link"}
                       </p>
                     </div>
-                    <span className="theme-surface rounded-full bg-[#e6f0fb] px-3 py-1 text-xs font-semibold text-[#36516b]">
-                      {form.status}
-                    </span>
                   </div>
-                  <PriorityBadge priority={form.priority} />
+                  {form.isClothing && (form.size.trim() || form.color.trim()) && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {form.size.trim() && (
+                        <span className="theme-surface rounded-full bg-[#e6f0fb] px-3 py-1 text-xs font-semibold text-[#36516b]">
+                          Size: {form.size.trim()}
+                        </span>
+                      )}
+                      {form.color.trim() && (
+                        <span className="theme-surface rounded-full bg-[#e6f0fb] px-3 py-1 text-xs font-semibold text-[#36516b]">
+                          Color: {form.color.trim()}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <p className="theme-surface mt-4 rounded-2xl bg-white/70 p-4 text-sm leading-6 text-[#52677d]">
                     {form.notes || "Notes like size, color, or why you love it will show here."}
                   </p>
@@ -1429,27 +1481,51 @@ export default function Home() {
                   : "Wishlist board"}
               </h2>
             </div>
-            {isSharedView && (
-              <Link
-                href="/"
-                onClick={(event) => {
-                  if (
-                    event.button !== 0 ||
-                    event.metaKey ||
-                    event.ctrlKey ||
-                    event.shiftKey ||
-                    event.altKey
-                  ) {
-                    return;
-                  }
-                  event.preventDefault();
-                  window.location.assign("/");
-                }}
-                className="theme-control rounded-full border border-[#bdd3eb] bg-white/70 px-5 py-3 text-sm font-semibold text-[#344b63] transition hover:bg-white"
-              >
-                Back to my list
-              </Link>
-            )}
+            <div className="flex flex-wrap items-center gap-3">
+              <fieldset className="theme-surface flex items-center gap-1 rounded-full border border-[#bdd3eb] bg-white/80 p-1">
+                <legend className="sr-only">Card size</legend>
+                <span aria-hidden="true" className="px-2 text-xs font-semibold text-[#52677d]">
+                  Cards
+                </span>
+                {gridColumnOptions.map((columns) => (
+                  <button
+                    key={columns}
+                    type="button"
+                    aria-label={`Show ${columns} cards across`}
+                    aria-pressed={gridColumnsSnapshot === String(columns)}
+                    onClick={() => updateGridColumns(columns)}
+                    className={`theme-control h-8 min-w-8 rounded-full px-2 text-xs font-semibold transition ${
+                      gridColumnsSnapshot === String(columns)
+                        ? "theme-accent-bg bg-[#5b8cc5] text-white"
+                        : "text-[#52677d] hover:bg-[#e8f2ff]"
+                    }`}
+                  >
+                    {columns}
+                  </button>
+                ))}
+              </fieldset>
+              {isSharedView && (
+                <Link
+                  href="/"
+                  onClick={(event) => {
+                    if (
+                      event.button !== 0 ||
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    ) {
+                      return;
+                    }
+                    event.preventDefault();
+                    window.location.assign("/");
+                  }}
+                  className="theme-control rounded-full border border-[#bdd3eb] bg-white/70 px-5 py-3 text-sm font-semibold text-[#344b63] transition hover:bg-white"
+                >
+                  Back to my list
+                </Link>
+              )}
+            </div>
           </div>
 
           <p role="status" className="text-sm leading-6 text-[#37618f]">
@@ -1566,10 +1642,22 @@ export default function Home() {
                         From {getStoreName(item.productUrl)}
                       </p>
                     </div>
-                    <span className="wishlist-card-status theme-surface rounded-full bg-[#e6f0fb] px-3 py-1 text-xs font-semibold text-[#36516b]">
-                      {item.status}
-                    </span>
                   </div>
+
+                  {item.isClothing && (item.size || item.color) && (
+                    <div className="wishlist-card-tags mt-3 flex flex-wrap gap-2">
+                      {item.size && (
+                        <span className="theme-surface rounded-full bg-[#e6f0fb] px-3 py-1 text-xs font-semibold text-[#36516b]">
+                          Size: {item.size}
+                        </span>
+                      )}
+                      {item.color && (
+                        <span className="theme-surface rounded-full bg-[#e6f0fb] px-3 py-1 text-xs font-semibold text-[#36516b]">
+                          Color: {item.color}
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   <div className="mt-4 flex flex-wrap gap-3">
                     <a
@@ -1585,37 +1673,28 @@ export default function Home() {
                       (!session || (shareToken !== null && !isOwnerShare)) && (
                       <button
                         type="button"
-                        disabled={
-                          liveShareItems.reservedIds.has(item.id) || isReserving === item.id
-                        }
-                        onClick={() => void markAsBought(item.id)}
-                        aria-label={
-                          liveShareItems.reservedIds.has(item.id)
-                            ? `${item.title} is already marked as bought`
-                            : isReserving === item.id
-                              ? `Marking ${item.title} as bought`
-                              : `Mark ${item.title} as bought`
-                        }
-                        className="wishlist-card-reserve theme-control rounded-full border border-[#bdd3eb] bg-white px-5 py-3 text-sm font-semibold text-[#344b63] transition hover:bg-[#e8f2ff] disabled:cursor-not-allowed disabled:opacity-70"
+                        role="switch"
+                        disabled={isUpdatingBoughtStatus === item.id}
+                        onClick={() => void toggleBoughtStatus(item.id)}
+                        aria-label={`Bought status for ${item.title}`}
+                        aria-checked={liveShareItems.reservedIds.has(item.id)}
+                        title={liveShareItems.reservedIds.has(item.id) ? "Click to mark as not bought" : "Click to mark as bought"}
+                        className="wishlist-card-reserve rounded-full px-2 py-2 text-sm font-semibold text-[#344b63] transition hover:bg-[#e8f2ff] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5b8cc5] disabled:cursor-wait disabled:opacity-70"
                       >
-                        <svg
-                          className="wishlist-card-reserve-icon"
+                        <span
                           aria-hidden="true"
-                          viewBox="0 0 20 20"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
+                          className={`wishlist-card-bought-track ${
+                            liveShareItems.reservedIds.has(item.id) ? "is-bought" : ""
+                          }`}
                         >
-                          <path d="m4 10 4 4 8-8" />
-                        </svg>
+                          <span className="wishlist-card-bought-thumb" />
+                        </span>
                         <span className="wishlist-card-reserve-label">
-                          {liveShareItems.reservedIds.has(item.id)
-                            ? "Already marked bought"
-                            : isReserving === item.id
-                              ? "Saving..."
-                              : "Mark as bought"}
+                          {isUpdatingBoughtStatus === item.id
+                            ? "Saving..."
+                            : liveShareItems.reservedIds.has(item.id)
+                              ? "Bought"
+                              : "Not bought"}
                         </span>
                       </button>
                     )}
@@ -1625,13 +1704,9 @@ export default function Home() {
                       Details
                     </summary>
                     <div className="mt-3">
-                      <span className="theme-surface rounded-full bg-[#e6f0fb] px-3 py-1 text-xs font-semibold text-[#36516b]">
-                        {item.status}
-                      </span>
                       <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#5f83aa]">
                         Added {formatDate(item.addedAt)}
                       </p>
-                      <PriorityBadge priority={item.priority} />
                       {item.notes && (
                         <p className="theme-surface mt-3 rounded-2xl bg-white/70 p-4 text-sm leading-6 text-[#52677d]">
                           {item.notes}

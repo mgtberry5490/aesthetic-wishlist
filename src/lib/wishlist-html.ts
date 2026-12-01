@@ -7,18 +7,6 @@ export const statusOptions = [
 
 export type WishStatus = (typeof statusOptions)[number];
 
-export const priorityOptions = [
-  { value: 1, label: "Just browsing" },
-  { value: 2, label: "Would be nice" },
-  { value: 3, label: "Love this" },
-] as const;
-
-export type WishPriority = (typeof priorityOptions)[number]["value"];
-
-export function getPriorityOption(priority?: WishPriority) {
-  return priorityOptions.find((option) => option.value === priority) ?? priorityOptions[0];
-}
-
 export type WishlistItem = {
   id: string;
   title: string;
@@ -26,7 +14,9 @@ export type WishlistItem = {
   imageUrl: string;
   notes: string;
   status: WishStatus;
-  priority?: WishPriority;
+  isClothing?: boolean;
+  size?: string;
+  color?: string;
   addedAt: string;
 };
 
@@ -91,9 +81,13 @@ export function parseWishlistData(json: string): WishlistItem[] {
       typeof item.notes !== "string" ||
       !("status" in item) ||
       !statusOptions.some((status) => status === item.status) ||
-      ("priority" in item &&
-        item.priority !== null &&
-        !priorityOptions.some((option) => option.value === item.priority)) ||
+      ("isClothing" in item && typeof item.isClothing !== "boolean") ||
+      ("size" in item &&
+        item.size !== null &&
+        (typeof item.size !== "string" || item.size.length > 80)) ||
+      ("color" in item &&
+        item.color !== null &&
+        (typeof item.color !== "string" || item.color.length > 80)) ||
       !("addedAt" in item) ||
       typeof item.addedAt !== "string" ||
       !Number.isFinite(new Date(item.addedAt).getTime())
@@ -110,8 +104,14 @@ export function parseWishlistData(json: string): WishlistItem[] {
       imageUrl: item.imageUrl,
       notes: item.notes,
       status: item.status as WishStatus,
-      ...("priority" in item && item.priority !== null
-        ? { priority: item.priority as WishPriority }
+      ...("isClothing" in item && item.isClothing === true
+        ? { isClothing: true }
+        : {}),
+      ...("size" in item && typeof item.size === "string" && item.size.trim()
+        ? { size: item.size }
+        : {}),
+      ...("color" in item && typeof item.color === "string" && item.color.trim()
+        ? { color: item.color }
         : {}),
       addedAt: item.addedAt,
     };
@@ -137,10 +137,13 @@ export function buildWishlistHtml(items: WishlistItem[]) {
   const data = JSON.stringify({
     format: "aesthetic-wishlist",
     version: 1,
-    items,
+    items: items.map((item) => {
+      const exportItem = { ...item };
+      Reflect.deleteProperty(exportItem, "priority");
+      return exportItem;
+    }),
   }).replaceAll("<", "\\u003c");
   const cards = items.map((item) => {
-    const priority = getPriorityOption(item.priority);
     const productUrl = isWebUrl(item.productUrl) ? item.productUrl : "";
     const imageUrl = isWebUrl(item.imageUrl) ? item.imageUrl : "";
     const date = new Date(item.addedAt);
@@ -159,7 +162,8 @@ ${imageUrl ? `<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(item.title)}"
 <p class="date">Added ${escapeHtml(addedAt)}</p>
 <h2>${escapeHtml(item.title)}</h2>
 <p class="status">${escapeHtml(item.status)}</p>
-<p class="priority"><span aria-hidden="true">${"&#9733;".repeat(priority.value)}${"&#9734;".repeat(3 - priority.value)}</span><span class="sr-only">${priority.value} of 3 stars: </span> ${priority.label}</p>
+${item.isClothing && item.size ? `<p class="tag">Size: ${escapeHtml(item.size)}</p>` : ""}
+${item.isClothing && item.color ? `<p class="tag">Color: ${escapeHtml(item.color)}</p>` : ""}
 ${item.notes ? `<p class="notes">${escapeHtml(item.notes)}</p>` : ""}
 </div>
 </article>`;
@@ -190,8 +194,7 @@ img { display: block; width: 100%; height: 280px; object-fit: cover; background:
 .details { padding: 24px; }
 .date { color: #5f83aa; font-size: 13px; margin: 0; }
 .status { display: inline-block; border-radius: 20px; background: #e6f0fb; padding: 4px 12px; font-size: 13px; }
-.priority { color: #825a20; font-size: 13px; margin: 8px 0; }
-.priority > span:first-child { color: #b17a25; letter-spacing: 2px; }
+.tag { display: inline-block; border-radius: 20px; background: #e6f0fb; padding: 4px 12px; font-size: 13px; margin: 4px 4px 0 0; overflow-wrap: anywhere; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .notes { white-space: pre-wrap; overflow-wrap: anywhere; }
 .card-link { display: block; color: inherit; border-radius: 28px; text-decoration: none; }
